@@ -1,0 +1,53 @@
+# Dataset registry. Expected hashes from PLAN.md section 2 (verified against KE run inst-sql-74q-gpu-v8
+# and the KE .cache/benchmarks dirs). The loader aborts on any mismatch.
+# `dir` is relative to the data root (/data in the container, ./datasets locally).
+datasets:
+  hdl-instantiation:
+    dir: hdl-instantiation
+    split: test
+    mode: chunk            # chunk -> embed -> max-pool per file
+    chunk_chars: 2000
+    chunk_overlap: 200
+    task: >-
+      Given a description of an FPGA/RTL design task, retrieve the HDL source files and
+      vendor documentation needed to implement it
+    sha256:
+      corpus.jsonl: 864dbb9230cdc1f167a17a9fa1472bf38f7a7734af6b1539482f1fa04111839d
+      queries.jsonl: 5fba48a5bc83b420b9e74dc707104990148817785f6587e5488dad69e18095d1
+      qrels/test.tsv: 3921bc3923733e13467d2aac77bc9b3c3b6b6d5184dddb74f9418bd9ef937c14
+    subsets: []
+    # KE result used as the reference rows in the comparison table (dir name under KE remote-results/results)
+    ke_reference: {run: inst-sql-74q-gpu-v8, scope: full}
+
+  cosqa-dedup:
+    dir: cosqa-dedup
+    split: test
+    mode: whole            # one vector per function, truncated at max_length tokens
+    task: >-
+      Given a web search query, retrieve the Python function that answers the query
+    sha256:
+      corpus.jsonl: 7dc177dca66ee4bb8e82bc0d59a777d73fcd5c47ca11f308284615bc7278192f
+      queries.jsonl: 6c9765457f015329fafc85b98be769ab7fa09d85af5ee82e0aa2074cb6e9a8ac
+      qrels/test.tsv: a5883ddca263edc832dff6639b72377ddc0f2ee17f15a9c1e3df869be4052648
+    subsets: []
+    ke_reference: {run: cosqa-dedup-test-500q-claude-sonnet-5-5, scope: full}
+
+  csn-python:
+    dir: csn-python
+    split: test
+    mode: whole
+    task: >-
+      Given a function description, retrieve the Python function that implements it
+    sha256:
+      corpus.jsonl: 0d6a51ea54ce4bdfecaf401971740e30891e385adf9e11cbc19e665dab94e381
+      queries.jsonl: 802bf20b743afdec363e849a85f1df36a347d765d3b2d83036169fd96e5d2724
+      qrels/test.tsv: 65730d66e5a8cb2db8babc0f3fbd8439b2b70365355669f133891502ea9825b1
+    # Seeded subsets computed in addition to the full set (PLAN 5.6). NOTE: KE's run directory named
+    # `codesearchnet-py-test-500q-*-v5` actually contains 100 queries (its protocol and .md say
+    # 100/100), so the 100-query subset is the one that matches KE's published CSN numbers.
+    # The 500 subset is kept because the plan asked for it.
+    subsets:
+      - {limit: 100, seed: 20261017, matches_ke_run: codesearchnet-py-test-500q-claude-sonnet-5-5-v5}
+      - {limit: 500, seed: 20261017}
+    # KE has a published CSN result only for the 100-query subset (its full run has no summary file)
+    ke_reference: {run: codesearchnet-py-test-500q-claude-sonnet-5-5-v5, scope: "@100q"}

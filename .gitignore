@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+# data and artifacts: never commit (third-party RTL / vendor datasheets, model weights)
+datasets/
+results/*
+!results/.gitkeep
+!results/*.md
+hf-cache/
+.cache/
+*.safetensors
+.pytest_tmp/

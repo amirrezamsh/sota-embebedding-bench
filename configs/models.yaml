@@ -1,0 +1,59 @@
+# Model registry. Revisions are pinned (PLAN.md section 3); never float on `main`.
+# `query_template` placeholders: {task}, {query}. Documents never get an instruction.
+models:
+  qwen3-embedding-8b:
+    kind: dense
+    hf_id: Qwen/Qwen3-Embedding-8B
+    revision: 1d8ad4ca9b3dd8059ad90a75d4983776a23d44af
+    license: Apache-2.0
+    dtype: bfloat16
+    weights_gib: 15.3       # 7.57B params bf16
+    token_budget: 16384
+    pooling: last_token
+    padding_side: left
+    max_length: 8192
+    trust_remote_code: false
+    query_template: "Instruct: {task}\nQuery:{query}"      # NO space after "Query:"
+    ablation_templates:
+      no_instruction: "{query}"
+
+  swerank-embed-large:
+    kind: dense
+    hf_id: Salesforce/SweRankEmbed-Large
+    revision: b2cbc7dd3a2aed8c268fa65673464cd5ad96f9ff
+    license: CC-BY-NC-4.0
+    dtype: bfloat16
+    weights_gib: 14.2       # 7.07B params bf16
+    token_budget: 16384
+    pooling: last_token
+    padding_side: null       # tokenizer default; ST last-token pooling is mask-aware (verified in 1_Pooling/config.json)
+    max_length: 8192
+    trust_remote_code: true
+    query_template: "Instruct: {task}\nQuery: {query}"     # WITH a space after "Query:"
+    ablation_templates:
+      no_instruction: "{query}"
+      github_issue: "Instruct: Given a github issue, identify the code that needs to be changed to fix the issue.\nQuery: {query}"
+
+  splade-code-8b:
+    kind: sparse
+    hf_id: naver/splade-code-8B
+    revision: fe9fb2fc9fd930187ede95085cd189c7dc5d55a4
+    license: CC-BY-NC-SA-4.0 + Naver non-commercial
+    base_model:
+      hf_id: Qwen/Qwen3-8B
+      revision: b968826d9c46dd6066d109eabc6255188de91218
+      license: Apache-2.0
+    dtype: bfloat16
+    weights_gib: 16.4       # Qwen3-8B base (LoRA adapter is small)
+    token_budget: 4096      # lm_head chunking keeps logits small, but activations still scale with tokens
+    # utils.py (read at the pinned rev): encode() defaults to max_length=1024; we use 8192 for parity with
+    # the dense models (documented deviation). Pooling = max over tokens of log(1+ReLU(logits)) * mask
+    # (log saturation, NOT plain ReLU). prompt_type ("query"/"document") only selects top_k_q / top_k_d.
+    # Tokenizer: pad_token = bos/pad/eos, padding_side left, padding="longest" (mask-aware, so inert).
+    max_length: 8192
+    loader: transformers       # AutoModelForCausalLM -> Splade (custom code); see models/splade.py
+    trust_remote_code: true
+    query_template: "{query}"  # config_sentence_transformers.json has prompts: {}
+    top_k_q: null              # no pruning in the primary run
+    top_k_d: null
+    ablation_templates: {}

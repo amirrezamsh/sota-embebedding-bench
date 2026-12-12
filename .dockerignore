@@ -1,0 +1,11 @@
+.git
+.venv
+datasets
+results
+hf-cache
+.cache
+__pycache__
+*.pyc
+.pytest_cache
+PLAN.md
+.pytest_tmp/

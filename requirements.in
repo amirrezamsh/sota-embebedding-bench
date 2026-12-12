@@ -1,0 +1,11 @@
+# Runtime deps layered on top of the base image's torch (pinned by the image digest).
+torch==2.9.1
+transformers>=4.51,<5
+sentence-transformers>=5.0
+peft>=0.14
+accelerate>=1.0
+huggingface_hub
+numpy
+scipy
+pyyaml
+pytrec-eval-terrier==0.5.11
