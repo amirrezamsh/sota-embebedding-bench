@@ -9,12 +9,27 @@ from typing import Any
 import yaml
 
 
+def _candidate_dirs() -> list[Path]:
+    return [
+        # source checkout / editable install: src/embbench/config.py -> <repo root>/configs
+        Path(__file__).resolve().parents[2] / "configs",
+        # Docker image: the package lives in site-packages, the configs are copied to /app/configs
+        Path("/app/configs"),
+        Path.cwd() / "configs",
+    ]
+
+
 def _config_dir() -> Path:
     env = os.environ.get("EMBBENCH_CONFIG_DIR")
     if env:
         return Path(env)
-    # src/embbench/config.py -> repo root / configs  (works from a source checkout and in Docker)
-    return Path(__file__).resolve().parents[2] / "configs"
+    candidates = _candidate_dirs()
+    for c in candidates:
+        if (c / "datasets.yaml").is_file():
+            return c
+    raise FileNotFoundError(
+        "configs/ not found (looked in: " + ", ".join(str(c) for c in candidates)
+        + "). Set EMBBENCH_CONFIG_DIR to the directory holding datasets.yaml and models.yaml.")
 
 
 @dataclass(frozen=True)

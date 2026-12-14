@@ -9,6 +9,7 @@ ARG INSTALL_FLASH_ATTN=0
 ENV PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     HF_HOME=/models \
+    EMBBENCH_CONFIG_DIR=/app/configs \
     EMBBENCH_DATA=/data \
     EMBBENCH_RESULTS=/results \
     EMBBENCH_CACHE=/results/.embcache \
