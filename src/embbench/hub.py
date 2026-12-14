@@ -38,6 +38,28 @@ def assert_pinned(path: Path, revision: str) -> None:
         raise RuntimeError(f"snapshot {path} is not pinned revision {revision}")
 
 
+MATERIALIZE_COMPAT = 2      # bump when materialize_splade's output changes; older dirs are rebuilt
+
+
+def fix_tokenizer_config(path: Path) -> bool:
+    """naver/splade-code-8B's tokenizer_config.json was written by transformers 5, which stores
+    ``"extra_special_tokens": [<list>]``. transformers 4.x expects a dict there and crashes with
+    ``'list' object has no attribute 'keys'``. 4.x spells the same thing ``additional_special_tokens``.
+    Rewrites ``path`` in place; returns True if it changed anything."""
+    if not path.is_file():
+        return False
+    conf = json.loads(path.read_text("utf-8"))
+    extra = conf.get("extra_special_tokens")
+    if not isinstance(extra, list):
+        return False
+    merged = list(conf.get("additional_special_tokens") or [])
+    merged += [t for t in extra if t not in merged]
+    del conf["extra_special_tokens"]
+    conf["additional_special_tokens"] = merged
+    path.write_text(json.dumps(conf, indent=2, ensure_ascii=False), "utf-8")
+    return True
+
+
 def materialize_splade(cfg: ModelConfig, *, offline: bool | None = None) -> Path:
     """Build a self-contained dir for naver/splade-code-8B whose LoRA adapter points at the *pinned
     local* Qwen3-8B snapshot. Returns the dir to pass to ``AutoModelForCausalLM.from_pretrained``.
@@ -53,11 +75,14 @@ def materialize_splade(cfg: ModelConfig, *, offline: bool | None = None) -> Path
     out = hf_home() / "materialized" / f"splade-code-8B-{cfg.revision[:12]}-qwen3-{cfg.base_model['revision'][:12]}"
     marker = out / "materialized.json"
     if marker.is_file():
-        return out
+        if json.loads(marker.read_text("utf-8")).get("compat") == MATERIALIZE_COMPAT:
+            return out
+        shutil.rmtree(out)                                  # built by an older version of this code: rebuild
     tmp = out.with_name(out.name + ".partial")
     if tmp.exists():
         shutil.rmtree(tmp)
     shutil.copytree(splade_dir, tmp, symlinks=False)       # resolves HF cache symlinks into real files
+    tokenizer_fixed = fix_tokenizer_config(tmp / "tokenizer_config.json")
     ac = tmp / "lora" / "adapter_config.json"
     conf = json.loads(ac.read_text("utf-8"))
     original = conf.get("base_model_name_or_path")
@@ -66,7 +91,8 @@ def materialize_splade(cfg: ModelConfig, *, offline: bool | None = None) -> Path
     (tmp / "materialized.json").write_text(json.dumps({
         "splade_repo": cfg.hf_id, "splade_revision": cfg.revision,
         "base_repo": cfg.base_model["hf_id"], "base_revision": cfg.base_model["revision"],
-        "base_dir": str(base_dir), "adapter_base_originally": original}, indent=2), "utf-8")
+        "base_dir": str(base_dir), "adapter_base_originally": original,
+        "tokenizer_config_rewritten": tokenizer_fixed, "compat": MATERIALIZE_COMPAT}, indent=2), "utf-8")
     tmp.rename(out)
     return out
 

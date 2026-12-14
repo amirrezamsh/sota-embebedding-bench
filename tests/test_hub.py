@@ -114,3 +114,50 @@ def test_local_model_path_uses_materialized_dir_for_remote_code_models(tmp_path,
     except OSError:
         pytest.skip("symlinks not available")
     assert p != snap and "localcode" in p.name
+
+
+# --- SPLADE tokenizer_config written by transformers 5 (extra_special_tokens is a list) ------------------------
+
+V5_TOK = {"add_prefix_space": False, "backend": "tokenizers", "eos_token": "<|im_end|>", "is_local": False,
+          "extra_special_tokens": ["<|im_start|>", "<|im_end|>"], "tokenizer_class": "Qwen2Tokenizer"}
+
+
+def test_fix_tokenizer_config_renames_list_to_additional_special_tokens(tmp_path):
+    p = tmp_path / "tokenizer_config.json"
+    p.write_text(json.dumps(V5_TOK))
+    assert hub.fix_tokenizer_config(p) is True
+    conf = json.loads(p.read_text())
+    assert "extra_special_tokens" not in conf
+    assert conf["additional_special_tokens"] == ["<|im_start|>", "<|im_end|>"]
+    assert conf["eos_token"] == "<|im_end|>" and conf["tokenizer_class"] == "Qwen2Tokenizer"   # rest untouched
+    assert hub.fix_tokenizer_config(p) is False                                                  # idempotent
+
+
+def test_fix_tokenizer_config_merges_and_ignores_dicts_and_missing(tmp_path):
+    p = tmp_path / "tokenizer_config.json"
+    p.write_text(json.dumps({"additional_special_tokens": ["<a>"], "extra_special_tokens": ["<a>", "<b>"]}))
+    hub.fix_tokenizer_config(p)
+    assert json.loads(p.read_text())["additional_special_tokens"] == ["<a>", "<b>"]
+    p.write_text(json.dumps({"extra_special_tokens": {"x": "<x>"}}))                              # 4.x style: keep
+    assert hub.fix_tokenizer_config(p) is False
+    assert hub.fix_tokenizer_config(tmp_path / "nope.json") is False
+
+
+def test_materialize_splade_rewrites_tokenizer_config(tmp_path, monkeypatch):
+    cfg, splade, base = fake_snapshots(tmp_path, monkeypatch)
+    (splade / "tokenizer_config.json").write_text(json.dumps(V5_TOK))
+    out = hub.materialize_splade(cfg)
+    assert "additional_special_tokens" in json.loads((out / "tokenizer_config.json").read_text())
+    assert "extra_special_tokens" in json.loads((splade / "tokenizer_config.json").read_text())   # source untouched
+    assert json.loads((out / "materialized.json").read_text())["compat"] == hub.MATERIALIZE_COMPAT
+
+
+def test_materialize_splade_rebuilds_dir_made_by_older_code(tmp_path, monkeypatch):
+    cfg, splade, base = fake_snapshots(tmp_path, monkeypatch)
+    (splade / "tokenizer_config.json").write_text(json.dumps(V5_TOK))
+    out = hub.materialize_splade(cfg)
+    # simulate the directory a previous version left behind (no compat field, unfixed tokenizer config)
+    (out / "materialized.json").write_text(json.dumps({"splade_repo": cfg.hf_id}))
+    (out / "tokenizer_config.json").write_text(json.dumps(V5_TOK))
+    assert hub.materialize_splade(cfg) == out
+    assert "additional_special_tokens" in json.loads((out / "tokenizer_config.json").read_text())
