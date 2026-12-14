@@ -94,7 +94,9 @@ def check_dense_raw_equivalence(cfg: ModelConfig, local_path, st_encoder, device
     with torch.inference_mode():
         batch = tok(texts, padding=True, truncation=True, max_length=cfg.max_length,
                     return_tensors="pt").to(device)
-        h = model(**batch).last_hidden_state[:, -1].float()
+        # use_cache=False: embedding needs no KV cache, and SweRank's custom code calls the removed
+        # Cache.get_usable_length whenever it is on (see DenseSTEncoder).
+        h = model(**batch, use_cache=False).last_hidden_state[:, -1].float()
         raw = torch.nn.functional.normalize(h, dim=1).cpu().numpy()
     del model
     gc.collect()
