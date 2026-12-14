@@ -31,6 +31,48 @@ Set `EMBBENCH_UID=$(id -u) EMBBENCH_GID=$(id -g)` so `./results` is writable. Da
 
 Locally (CPU only, no models): `uv venv && uv pip install numpy scipy pyyaml pytest pytrec-eval-terrier==0.5.11 && pytest`.
 
+## LlamaIndex systems (branch `feature/llamaindex`)
+
+Two frozen LlamaIndex pipelines (`configs/systems.yaml`), compared on the same datasets, qrels and metric code.
+LlamaIndex is a framework, not a model: its quality is that of the embedder, chunker, retriever and reranker we
+plug in. Both use `BAAI/bge-small-en-v1.5` (33M params, MIT) as embedder:
+
+| System | Chunking | Retrieval | Rerank |
+|---|---|---|---|
+| `llamaindex-default` | LlamaIndex `SentenceSplitter` defaults (1024 tokens / 200 overlap) | dense vector | none |
+| `llamaindex-code-hybrid-rerank` | `CodeSplitter` for Python/Verilog/VHDL (text-splitter fallback if a file does not parse), 320-token sentence chunks otherwise | BM25 + vector, reciprocal-rank fusion | `BAAI/bge-reranker-base` on the top 50 chunks |
+
+Runs on **CPU** (service `bench-cpu`, no GPU request), so it works while the host's NVIDIA runtime is broken:
+
+```bash
+docker compose build                                   # rebuild: new dependencies (llama-index, tree-sitter pin)
+docker compose run --rm bench-cpu verify-datasets
+HF_HUB_OFFLINE=0 docker compose run --rm bench-cpu download --models none --systems all   # ~1.2 GB + tokenizer vocab
+docker compose run --rm bench-cpu run-system --system llamaindex-default --dataset hdl-instantiation --device cpu --smoke 5
+docker compose run --rm bench-cpu run-system --system all --dataset hdl-instantiation --device cpu
+docker compose run --rm bench-cpu run-system --system all --dataset cosqa-dedup --device cpu
+docker compose run --rm bench-cpu run-system --system all --dataset csn-python --device cpu    # subsets only, see below
+docker compose run --rm bench-cpu report
+```
+
+Use `--device cuda` with service `bench` once the GPU works (the pre-flight then needs ~2.5 GiB free).
+
+Things to know when reading the results:
+- **CSN is evaluated on the seeded subsets (100 + 500 queries, union), not all 21,127**: LlamaIndex's in-memory vector
+  retrieval costs ~0.35 s/query at 6k docs, hours for the full set. Summary rows carry an `@100q` / `@500q` suffix and
+  the protocol says `query_scope: subsets-union`. `--queries full` forces the whole set.
+- Chunking differs from the other models (token-based, not 2000 characters). `llamaindex-default` chunks (1024 tiktoken
+  tokens) are larger than the embedder's 512-token window, so many are truncated at embedding time. The count is in the
+  report. That is the genuine out-of-the-box behaviour, not a bug.
+- LlamaIndex's `CodeSplitter` raises on any syntax error: the 16 Xilinx Verilog instantiation templates in the HDL
+  corpus (markdown-fenced bare instantiations) do not parse and fall back to the text splitter; 30 files parse.
+- Guards (each has a test): the document id is excluded from the embedded/reranked text (LlamaIndex otherwise embeds
+  node metadata, which would leak file paths into this system only); no LLM is ever used (the fusion retriever is given
+  a mock LLM, as it otherwise resolves an OpenAI one); the reranker runs with `trust_remote_code=False` (LlamaIndex
+  defaults it to True).
+- Timing: `end_to_end` is one full LlamaIndex `retrieve()` per query at batch size 1; corpus time includes chunking,
+  embedding and index build. `tree-sitter-language-pack` must stay on 1.6.2 (2.x removed the API LlamaIndex calls).
+
 ## What a run does
 
 1. Loads the dataset, **aborts on any hash mismatch**, applies KE's validation rules.
@@ -82,6 +124,6 @@ dashboard can identify the dataset). Ablations are labelled `exploratory-ablatio
 
 ## Layout
 
-`configs/` model + dataset registry (pinned revisions, hashes, task instructions) · `src/embbench/` datasets, chunking
-(verbatim KE port), metrics (verbatim KE port), encode, search, models, runner, report, compare, smoke, cli ·
+`configs/` model + system + dataset registry (pinned revisions, hashes, task instructions) · `src/embbench/` datasets, chunking
+(verbatim KE port), metrics (verbatim KE port), encode, search, models, systems (LlamaIndex adapter), runner, system_runner, report, compare, smoke, cli ·
 `tests/` · `scripts/` server helpers · `datasets/`, `results/` (gitignored).

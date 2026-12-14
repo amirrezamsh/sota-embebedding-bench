@@ -20,6 +20,13 @@ gpu = [
     "huggingface_hub>=0.30",
     "accelerate>=1.0",
 ]
+# LlamaIndex system (needs Python >= 3.11). tree-sitter-language-pack must stay on 1.6.x (see requirements.in).
+llamaindex = [
+    "llama-index-core>=0.14,<0.15",
+    "llama-index-embeddings-huggingface>=0.9",
+    "llama-index-retrievers-bm25>=0.9",
+    "tree-sitter-language-pack==1.6.2",
+]
 dev = ["pytest>=8.0"]
 
 [project.scripts]

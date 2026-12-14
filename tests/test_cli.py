@@ -54,3 +54,20 @@ def test_all_ablations_defined_for_every_model_dataset_pair():
     assert "github_issue" in ablations_for(load_models()["swerank-embed-large"], d)
     assert "github_issue" not in ablations_for(load_models()["qwen3-embedding-8b"], d)
     assert "chunk4000" not in ablations_for(load_models()["qwen3-embedding-8b"], d)
+
+
+def test_parser_has_system_commands():
+    p = cli.build_parser()
+    a = p.parse_args(["run-system", "--system", "all", "--dataset", "hdl-instantiation", "--device", "cpu", "--smoke", "5"])
+    assert a.fn is cli.cmd_run_system and a.smoke == 5 and a.queries == "auto"
+    a = p.parse_args(["download", "--models", "none", "--systems", "all"])
+    assert cli._names(a.models, load_models()) == [] and len(cli._names(a.systems, __import__("embbench.config", fromlist=["x"]).load_systems())) == 2
+
+
+def test_download_systems_only_does_not_touch_models(monkeypatch, capsys):
+    from embbench import hub
+    calls = {}
+    monkeypatch.setattr(hub, "download_all", lambda cfgs: calls.setdefault("models", cfgs) and {})
+    monkeypatch.setattr(hub, "download_systems", lambda cfgs: calls.setdefault("systems", [c.name for c in cfgs]) and {})
+    assert cli.main(["download", "--models", "none", "--systems", "llamaindex-default"]) == 0
+    assert "models" not in calls and calls["systems"] == ["llamaindex-default"]

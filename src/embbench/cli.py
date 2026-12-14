@@ -12,6 +12,8 @@ from .datasets import DatasetError, load_dataset
 
 
 def _names(arg: str, available: dict) -> list[str]:
+    if arg == "none":
+        return []
     if arg == "all":
         return list(available)
     names = [a.strip() for a in arg.split(",") if a.strip()]
@@ -40,10 +42,63 @@ def cmd_verify(args) -> int:
 
 def cmd_download(args) -> int:
     from . import hub
-    models = C.load_models()
-    paths = hub.download_all([models[n] for n in _names(args.models, models)])
+    models, systems = C.load_models(), C.load_systems()
+    paths: dict = {}
+    mnames = _names(args.models, models)
+    if mnames:
+        paths.update(hub.download_all([models[n] for n in mnames]))
+    snames = _names(args.systems, systems)
+    if snames:
+        paths.update(hub.download_systems([systems[n] for n in snames]))
     print(json.dumps(paths, indent=1))
     return 0
+
+
+def _system_components(scfg, device):
+    """Real LlamaIndex components from the pinned local snapshots (offline)."""
+    from . import hub
+    from .systems import llamaindex_system as L
+
+    paths = hub.system_model_paths(scfg, offline=True)
+    embed = L.load_embed_model(scfg, paths["embedding"], device)
+    reranker = L.load_reranker(scfg, paths["reranker"], device) if scfg.reranker else None
+    return embed, reranker, L.make_token_counter(paths["embedding"])
+
+
+def cmd_run_system(args) -> int:
+    from . import report, system_runner as SR
+
+    systems, datasets = C.load_systems(), C.load_datasets()
+    snames, dnames = _names(args.system, systems), _names(args.dataset, datasets)
+    rc = 0
+    for sname in snames:
+        scfg = systems[sname]
+        for dname in dnames:
+            dcfg = datasets[dname]
+            rid = report.run_id_for(sname, dname, "primary", smoke=bool(args.smoke))
+            out_dir = C.results_root() / rid
+            if (out_dir / f"{rid}.json").exists() and not args.force:
+                print(f"[cli] skip {rid} (exists; use --force)")
+                continue
+            baseline = None
+            if args.ke_results and dcfg.ke_reference:
+                ref = dcfg.ke_reference["run"]
+                cand = Path(args.ke_results) / ref / f"{ref}.json"
+                baseline = cand if cand.exists() else None
+            opts = SR.SystemRunOptions(
+                system=sname, dataset=dname, data_root=C.data_root(), results_root=C.results_root(),
+                device=args.device, allow_cpu=args.allow_cpu, query_limit=args.smoke or None,
+                queries=args.queries, baseline_result=baseline)
+            try:
+                result = SR.run_system_experiment(opts, scfg, dcfg, component_factory=_system_components)
+            except Exception as e:     # keep going with the rest of the matrix, report at the end
+                print(f"[cli] FAILED {rid}: {e!r}", file=sys.stderr, flush=True)
+                if args.fail_fast:
+                    raise
+                rc = 1
+                continue
+            print(f"[cli] wrote {report.write_outputs(C.results_root(), rid, result)}", flush=True)
+    return rc
 
 
 def _factory(args):
@@ -168,7 +223,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_verify)
 
     p = sub.add_parser("download", help="fetch pinned model revisions into the HF cache (online)")
-    p.add_argument("--models", default="all")
+    p.add_argument("--models", default="all", help="name, comma list, all, or none")
+    p.add_argument("--systems", default="none", help="framework systems' helper models + tokenizer "
+                   "vocab: name, comma list, all, or none")
     p.set_defaults(fn=cmd_download)
 
     def common(p):
@@ -190,6 +247,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ke-results", help="KE remote-results/results dir, for delta-vs-BM25")
     common(p)
     p.set_defaults(fn=cmd_run)
+
+    p = sub.add_parser("run-system", help="run a framework system (LlamaIndex) on a dataset")
+    p.add_argument("--system", required=True, help="name, comma list, or all (see configs/systems.yaml)")
+    p.add_argument("--dataset", required=True, help="name, comma list, or all")
+    p.add_argument("--device", default="cuda", help="cuda or cpu (the helper models are small; cpu works)")
+    p.add_argument("--allow-cpu", action="store_true", help="skip the GPU pre-flight")
+    p.add_argument("--smoke", type=int, default=0, help="limit to N queries (flagged, not a result)")
+    p.add_argument("--queries", default="auto", choices=["auto", "full", "subsets"],
+                   help="auto: full set unless >2000 queries (then the seeded subsets)")
+    p.add_argument("--force", action="store_true")
+    p.add_argument("--fail-fast", action="store_true")
+    p.add_argument("--ke-results", help="KE remote-results/results dir, for delta-vs-BM25")
+    p.set_defaults(fn=cmd_run_system)
 
     p = sub.add_parser("smoke", help="GPU sanity checks (PLAN.md step 8); run before the full matrix")
     p.add_argument("--model", required=True)

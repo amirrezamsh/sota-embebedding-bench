@@ -23,6 +23,7 @@ datasets:
     dir: cosqa-dedup
     split: test
     mode: whole            # one vector per function, truncated at max_length tokens
+    code_language: python  # for LlamaIndex's CodeSplitter (doc ids are not file paths here)
     task: >-
       Given a web search query, retrieve the Python function that answers the query
     sha256:
@@ -36,6 +37,7 @@ datasets:
     dir: csn-python
     split: test
     mode: whole
+    code_language: python
     task: >-
       Given a function description, retrieve the Python function that implements it
     sha256:

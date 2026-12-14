@@ -1,0 +1,55 @@
+# "Systems" are full retrieval pipelines (chunk + embed + retrieve [+ rerank]) built from a framework,
+# as opposed to the bare encoders in models.yaml. Both configs below are FROZEN before any result is seen
+# (PLAN.md 5: no tuning on the test queries). Revisions are pinned; never float on `main`.
+#
+# Framework: LlamaIndex (llama-index-core pinned in requirements.lock.txt). What matters for retrieval quality
+# is the embedder + chunker + retriever + reranker chosen here, not the framework itself.
+systems:
+  llamaindex-default:
+    kind: llamaindex
+    description: >-
+      LlamaIndex out of the box: its default SentenceSplitter (1024 tiktoken tokens, 200 overlap) and plain
+      dense vector retrieval. Only the embedder is chosen by us (LlamaIndex has no offline default).
+    weights_gib: 0.5
+    embedding: &embed
+      hf_id: BAAI/bge-small-en-v1.5
+      revision: 5c38ec7c405ec4b44b94cc5a9bb96e735b38267a
+      license: MIT
+      max_length: 512
+      # BGE's recommended query prefix (the other models also get task instructions). Documents get none.
+      query_instruction: "Represent this sentence for searching relevant passages: "
+      text_instruction: null
+      embed_batch_size: 32            # LlamaIndex default is 10; recorded because it affects timing only
+    chunker:
+      kind: sentence
+      chunk_size: 1024                # LlamaIndex default. NOTE: larger than the embedder's 512-token window,
+      chunk_overlap: 200              # so long chunks are truncated at embedding time (counted + reported).
+    retriever:
+      kind: vector
+      candidate_chunks: 200           # chunks fetched per query; ALL chunks when the corpus has <= 1000 docs
+    reranker: null
+
+  llamaindex-code-hybrid-rerank:
+    kind: llamaindex
+    description: >-
+      Best reasonable LlamaIndex setup for code/HDL: language-aware CodeSplitter for source files (falls back to
+      the sentence splitter on files that do not parse), chunks sized to the embedder window, hybrid
+      BM25 + vector retrieval fused with reciprocal rank fusion, then a cross-encoder reranker.
+    weights_gib: 2.5
+    embedding: *embed
+    chunker:
+      kind: code_aware
+      chunk_size: 320                 # sentence splitter for non-code / unparsable files (tiktoken tokens)
+      chunk_overlap: 40
+      code_chunk_lines: 40            # CodeSplitter settings (LlamaIndex defaults except max_chars)
+      code_chunk_lines_overlap: 15
+      code_max_chars: 1500
+    retriever:
+      kind: hybrid_rrf                # QueryFusionRetriever(vector, BM25), mode reciprocal_rerank, no LLM
+      candidate_chunks: 200
+    reranker:
+      hf_id: BAAI/bge-reranker-base
+      revision: 2cfc18c9415c912f9d8155881c133215df768a70
+      license: MIT
+      max_length: 512
+      top_n_in: 50                    # top fused chunks sent to the cross-encoder; the rest keep fusion order

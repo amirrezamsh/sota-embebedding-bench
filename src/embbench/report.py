@@ -43,9 +43,23 @@ def report_markdown(run_id: str, result: dict[str, Any]) -> str:
              f"ties: {p['tie_break']}",
              f"- Query template: `{p['query_template']!r}`",
              f"- Attention: `{p['encoder_env'].get('attn_implementation')}`; "
-             f"max_length {m['max_length']}; token budget {p['token_budget']}",
+             f"max_length {m['max_length']}"
+             + (f"; token budget {p['token_budget']}" if p.get("token_budget") else ""),
              f"- Truncated inputs: corpus {p['corpus_encode'].get('truncated')}, "
              f"queries {p['queries_truncated']}"]
+    sysd = p.get("system")
+    if sysd:
+        r = sysd.get("reranker")
+        lines += [f"- System: {sysd['description']}",
+                  f"- Chunker: `{sysd['chunker']}`",
+                  f"- Retriever: `{sysd['retriever']}`",
+                  f"- Reranker: " + (f"`{r['hf_id']}` @ `{r['revision'][:12]}` (top {r['top_n_in']} chunks)"
+                                     if r else "none"),
+                  f"- Code splitting: {p['units'].get('code_split_ok')} files parsed, "
+                  f"{p['units'].get('code_split_fallback')} fell back to the text splitter"]
+    if p.get("query_scope") not in (None, "full") and not p.get("query_limit_smoke"):
+        lines.append(f"- Query scope: **{p['query_scope']}** ({p['queries']} of {p['split_queries']} queries; "
+                     f"the full set is infeasible for this system, see summary rows with an `@Nq` suffix)")
     if p.get("query_limit_smoke"):
         lines.append(f"- **SMOKE RUN limited to {p['query_limit_smoke']} queries: not a result**")
     lines.append("")

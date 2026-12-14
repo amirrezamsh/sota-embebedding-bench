@@ -75,6 +75,26 @@ class DatasetConfig:
     chunk_overlap: int = 200
     subsets: list[dict[str, Any]] = field(default_factory=list)
     ke_reference: dict[str, str] | None = None
+    code_language: str | None = None
+
+
+@dataclass(frozen=True)
+class SystemConfig:
+    """A full retrieval pipeline built with a framework (see configs/systems.yaml)."""
+    name: str
+    kind: str                       # "llamaindex"
+    description: str
+    embedding: dict[str, Any]
+    chunker: dict[str, Any]
+    retriever: dict[str, Any]
+    reranker: dict[str, Any] | None = None
+    weights_gib: float = 2.0
+
+    def pinned_repos(self) -> list[tuple[str, str]]:
+        repos = [(self.embedding["hf_id"], self.embedding["revision"])]
+        if self.reranker:
+            repos.append((self.reranker["hf_id"], self.reranker["revision"]))
+        return repos
 
 
 def _load_yaml(name: str) -> dict[str, Any]:
@@ -97,6 +117,15 @@ def load_datasets() -> dict[str, DatasetConfig]:
         raw = dict(raw)
         raw["task"] = " ".join(str(raw["task"]).split())
         out[name] = DatasetConfig(name=name, **raw)
+    return out
+
+
+def load_systems() -> dict[str, SystemConfig]:
+    out = {}
+    for name, raw in _load_yaml("systems.yaml")["systems"].items():
+        raw = dict(raw)
+        raw["description"] = " ".join(str(raw["description"]).split())
+        out[name] = SystemConfig(name=name, **raw)
     return out
 
 

@@ -13,6 +13,7 @@ ENV PYTHONUNBUFFERED=1 \
     EMBBENCH_DATA=/data \
     EMBBENCH_RESULTS=/results \
     EMBBENCH_CACHE=/results/.embcache \
+    TIKTOKEN_CACHE_DIR=/models/tiktoken \
     TOKENIZERS_PARALLELISM=false
 
 # Dependencies: torch/triton/nvidia-* come from the base image; everything else is pinned in the lock.
@@ -33,7 +34,8 @@ RUN useradd -m -u 1000 bench && mkdir -p /models /results /data && chown -R benc
 USER bench
 
 # Fail the build if the pinned stack is inconsistent (no GPU needed for this check).
-RUN python -c "import torch, transformers, sentence_transformers, peft, scipy, numpy, pytrec_eval, embbench; print('ok', torch.__version__, transformers.__version__)"
+RUN python -c "import torch, transformers, sentence_transformers, peft, scipy, numpy, pytrec_eval, embbench; print('ok', torch.__version__, transformers.__version__)" \
+ && python -c "import sys, llama_index.core, llama_index.retrievers.bm25, llama_index.embeddings.huggingface, tree_sitter_language_pack as t; assert hasattr(t, 'get_parser'), 'tree-sitter-language-pack too new'; print('llamaindex ok', llama_index.core.__version__, 'python', sys.version.split()[0])"
 
 ENTRYPOINT ["embbench"]
 CMD ["--help"]

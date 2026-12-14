@@ -9,3 +9,11 @@ numpy
 scipy
 pyyaml
 pytrec-eval-terrier==0.5.11
+
+# --- LlamaIndex system (branch feature/llamaindex) ---
+llama-index-core
+llama-index-embeddings-huggingface
+llama-index-retrievers-bm25
+# llama-index's CodeSplitter calls tree_sitter_language_pack.get_parser, which 2.x removed.
+# 1.6.2 supports python/verilog/systemverilog/vhdl; its wheels need glibc >= 2.34 (base image: Ubuntu 22.04 = 2.35).
+tree-sitter-language-pack==1.6.2

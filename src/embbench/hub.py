@@ -86,3 +86,41 @@ def download_all(cfgs: list[ModelConfig]) -> dict[str, str]:
         print(f"[download] {cfg.name}: {cfg.pinned_repos()}", flush=True)
         paths[cfg.name] = str(local_model_path(cfg, offline=False))
     return paths
+
+
+# ---- framework systems (LlamaIndex): small helper models + the tokenizer vocab its splitter needs ------------
+# Skip duplicate weight formats (onnx / pytorch_model.bin): ~1.2 GB instead of ~3.5 GB for the two models.
+SYSTEM_MODEL_PATTERNS = ["*.json", "*.txt", "*.safetensors", "*.model", "1_Pooling/*", "modules.json"]
+
+
+def system_model_paths(scfg, *, offline: bool | None = None) -> dict[str, Path]:
+    """Local snapshot dirs of a system's pinned HF models: ``{"embedding": path[, "reranker": path]}``."""
+    out = {}
+    for role, spec in (("embedding", scfg.embedding), ("reranker", scfg.reranker)):
+        if not spec:
+            continue
+        p = snapshot(spec["hf_id"], spec["revision"], allow_patterns=SYSTEM_MODEL_PATTERNS, offline=offline)
+        assert_pinned(p, spec["revision"])
+        out[role] = p
+    return out
+
+
+def prefetch_tiktoken() -> str:
+    """LlamaIndex's default SentenceSplitter tokenizer is tiktoken ``cl100k_base`` (gpt-3.5-turbo), whose
+    vocabulary is downloaded on first use. Do that during the online ``download`` step so offline runs work.
+    The cache dir comes from ``TIKTOKEN_CACHE_DIR`` (set to /models/tiktoken in the image)."""
+    cache = os.environ.get("TIKTOKEN_CACHE_DIR")
+    if cache:
+        Path(cache).mkdir(parents=True, exist_ok=True)
+    import tiktoken
+    tiktoken.encoding_for_model("gpt-3.5-turbo")
+    return cache or "(tiktoken default temp cache)"
+
+
+def download_systems(scfgs) -> dict[str, dict[str, str]]:
+    paths = {}
+    for scfg in scfgs:
+        print(f"[download] system {scfg.name}: {scfg.pinned_repos()}", flush=True)
+        paths[scfg.name] = {k: str(v) for k, v in system_model_paths(scfg, offline=False).items()}
+    print(f"[download] tiktoken vocabulary cached in {prefetch_tiktoken()}", flush=True)
+    return paths
