@@ -57,6 +57,12 @@ class DenseSTEncoder:
             raise RuntimeError(f"could not load {cfg.name}") from last_err
         self.model.max_seq_length = cfg.max_length
         self.model.eval()
+        # Embedding needs no KV cache. Some custom model code (SweRankEmbed's modeling_qwen.py) still calls the
+        # removed ``Cache.get_usable_length`` whenever config.use_cache is true, which crashes the first forward.
+        try:
+            self.model[0].auto_model.config.use_cache = False
+        except Exception:
+            pass
         self.tokenizer = self.model.tokenizer
         self.default_prompt_name = getattr(self.model, "default_prompt_name", None)
 

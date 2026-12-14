@@ -46,3 +46,71 @@ def test_model_configs_have_pinned_40_hex_revisions():
     for cfg in load_models().values():
         for _, rev in cfg.pinned_repos():
             assert len(rev) == 40 and int(rev, 16) >= 0
+
+
+# --- custom code that auto_map points at ANOTHER repo (SweRankEmbed-Large) ---------------------------------
+
+SWE_AUTO_MAP = {
+    "AutoModel": "Alibaba-NLP/gte-Qwen2-7B-instruct--modeling_qwen.Qwen2Model",
+    "AutoModelForCausalLM": "Alibaba-NLP/gte-Qwen2-7B-instruct--modeling_qwen.Qwen2ForCausalLM",
+}
+
+
+def _snap(tmp_path, auto_map, with_module=True):
+    cfg = load_models()["swerank-embed-large"]
+    snap = tmp_path / "hub" / "snapshots" / cfg.revision
+    snap.mkdir(parents=True)
+    (snap / "config.json").write_text(json.dumps({"model_type": "qwen2", "auto_map": auto_map}))
+    (snap / "model.safetensors").write_bytes(b"weights")
+    if with_module:
+        (snap / "modeling_qwen.py").write_text("# local copy")
+    return cfg, snap
+
+
+def test_foreign_auto_map_detection():
+    assert hub.foreign_auto_map({"auto_map": SWE_AUTO_MAP}) == SWE_AUTO_MAP
+    assert hub.foreign_auto_map({"auto_map": {"AutoModel": "splade.Splade"}}) == {}
+    assert hub.foreign_auto_map({}) == {}
+
+
+def test_local_code_rewrites_auto_map_and_links_weights(tmp_path, monkeypatch):
+    cfg, snap = _snap(tmp_path, SWE_AUTO_MAP)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+    try:
+        out = hub.materialize_local_code(cfg, snap)
+    except OSError:
+        pytest.skip("symlinks not available")
+    conf = json.loads((out / "config.json").read_text())
+    assert conf["auto_map"] == {"AutoModel": "modeling_qwen.Qwen2Model",
+                                "AutoModelForCausalLM": "modeling_qwen.Qwen2ForCausalLM"}
+    assert conf["model_type"] == "qwen2"
+    assert (out / "model.safetensors").read_bytes() == b"weights"      # linked, not re-downloaded
+    assert (out / "model.safetensors").is_symlink()
+    assert (out / "modeling_qwen.py").read_text() == "# local copy"
+    assert json.loads((snap / "config.json").read_text())["auto_map"] == SWE_AUTO_MAP   # source untouched
+    assert json.loads((out / "materialized.json").read_text())["auto_map_originally"] == SWE_AUTO_MAP
+    assert hub.materialize_local_code(cfg, snap) == out                # idempotent
+
+
+def test_local_code_noop_when_auto_map_is_already_local(tmp_path, monkeypatch):
+    cfg, snap = _snap(tmp_path, {"AutoModel": "modeling_qwen.Qwen2Model"})
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+    assert hub.materialize_local_code(cfg, snap) == snap
+
+
+def test_local_code_refuses_when_module_not_in_snapshot(tmp_path, monkeypatch):
+    cfg, snap = _snap(tmp_path, SWE_AUTO_MAP, with_module=False)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+    with pytest.raises(RuntimeError, match="modeling_qwen.py is not in the pinned snapshot"):
+        hub.materialize_local_code(cfg, snap)
+
+
+def test_local_model_path_uses_materialized_dir_for_remote_code_models(tmp_path, monkeypatch):
+    cfg, snap = _snap(tmp_path, SWE_AUTO_MAP)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(hub, "snapshot", lambda repo, rev, **kw: snap)
+    try:
+        p = hub.local_model_path(cfg, offline=True)
+    except OSError:
+        pytest.skip("symlinks not available")
+    assert p != snap and "localcode" in p.name

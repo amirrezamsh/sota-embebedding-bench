@@ -71,11 +71,71 @@ def materialize_splade(cfg: ModelConfig, *, offline: bool | None = None) -> Path
     return out
 
 
+def foreign_auto_map(config: dict) -> dict:
+    """``auto_map`` entries of the form ``"other/repo--module.Class"``: transformers fetches such code from
+    *another* repo's latest commit at load time (unpinned, and impossible offline)."""
+    out = {}
+    for key, val in (config.get("auto_map") or {}).items():
+        refs = [val] if isinstance(val, str) else list(val or [])
+        if any(isinstance(r, str) and "--" in r for r in refs):
+            out[key] = val
+    return out
+
+
+def _local_ref(ref):
+    if isinstance(ref, str) and "--" in ref:
+        return ref.split("--", 1)[1]
+    return ref
+
+
+def materialize_local_code(cfg: ModelConfig, snap: Path) -> Path:
+    """If the model's ``config.json`` points its custom code at a *different* repo (SweRankEmbed-Large says
+    ``Alibaba-NLP/gte-Qwen2-7B-instruct--modeling_qwen.Qwen2Model`` although it ships its own
+    ``modeling_qwen.py``), return a dir that uses the copy inside the pinned snapshot instead.
+
+    The dir holds symlinks to the snapshot's files (no weight bytes are copied) plus a rewritten
+    ``config.json``. Returns ``snap`` unchanged when no rewrite is needed. Idempotent.
+    """
+    config = json.loads((snap / "config.json").read_text("utf-8"))
+    foreign = foreign_auto_map(config)
+    if not foreign:
+        return snap
+    for key, val in foreign.items():
+        for ref in ([val] if isinstance(val, str) else val):
+            module = _local_ref(ref).rsplit(".", 1)[0]
+            if not (snap / f"{module}.py").is_file():
+                raise RuntimeError(f"{cfg.name}: config.json auto_map[{key!r}]={ref!r} points at another repo and "
+                                   f"{module}.py is not in the pinned snapshot, so it cannot be used offline")
+    out = hf_home() / "materialized" / f"{cfg.name}-{cfg.revision[:12]}-localcode"
+    if (out / "materialized.json").is_file():
+        return out
+    tmp = out.with_name(out.name + ".partial")
+    if tmp.exists():
+        shutil.rmtree(tmp)
+    for src in sorted(snap.rglob("*")):
+        if src.is_dir():
+            continue
+        dest = tmp / src.relative_to(snap)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        os.symlink(src.resolve(), dest)
+    new_map = {k: ([_local_ref(r) for r in v] if isinstance(v, list) else _local_ref(v))
+               for k, v in config["auto_map"].items()}
+    (tmp / "config.json").unlink()
+    (tmp / "config.json").write_text(json.dumps({**config, "auto_map": new_map}, indent=2), "utf-8")
+    (tmp / "materialized.json").write_text(json.dumps({
+        "repo": cfg.hf_id, "revision": cfg.revision, "snapshot": str(snap),
+        "auto_map_originally": config["auto_map"]}, indent=2), "utf-8")
+    tmp.rename(out)
+    return out
+
+
 def local_model_path(cfg: ModelConfig, *, offline: bool | None = None) -> Path:
     if cfg.name == "splade-code-8b":
         return materialize_splade(cfg, offline=offline)
     p = snapshot(cfg.hf_id, cfg.revision, offline=offline)
     assert_pinned(p, cfg.revision)
+    if cfg.trust_remote_code:
+        return materialize_local_code(cfg, p)
     return p
 
 
