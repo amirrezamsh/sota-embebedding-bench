@@ -57,6 +57,18 @@ docker compose run --rm bench-cpu report
 
 Use `--device cuda` with service `bench` once the GPU works (the pre-flight then needs ~2.5 GiB free).
 
+Restricting CSN to a named list of query ids (`configs/query_sets.yaml`): `ke-6647` is the 6,647 queries Knowledge
+Explorer completed in its `codesearchnet-py-test-full-claude-sonnet-5-5-v5` run (hash-checked; the list is a random
+sample of the 21,127, not the seeded 100/500 subsets). The run is written to its own folder
+`<system>__csn-python__primary__ke-6647` (the 500-query run is never overwritten) with one `<system>@ke6647` row:
+
+```bash
+docker compose run --rm bench run-system --system all --dataset csn-python --query-set ke-6647 --smoke 20   # quick check
+docker compose run --rm bench run-system --system all --dataset csn-python --query-set ke-6647
+```
+
+`report` then shows these next to the SweRank / SPLADE full runs rescored on the same ids and KE's published numbers.
+
 Things to know when reading the results:
 - **CSN is evaluated on the seeded subsets (100 + 500 queries, union), not all 21,127**: LlamaIndex's in-memory vector
   retrieval costs ~0.35 s/query at 6k docs, hours for the full set. Summary rows carry an `@100q` / `@500q` suffix and

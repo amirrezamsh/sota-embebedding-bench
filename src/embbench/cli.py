@@ -71,12 +71,22 @@ def cmd_run_system(args) -> int:
 
     systems, datasets = C.load_systems(), C.load_datasets()
     snames, dnames = _names(args.system, systems), _names(args.dataset, datasets)
+    qset = None
+    if args.query_set:
+        from .query_sets import load_query_sets
+        qsets = load_query_sets()
+        if args.query_set not in qsets:
+            raise SystemExit(f"unknown query set {args.query_set!r}; available: {list(qsets)}")
+        qset = qsets[args.query_set]
+        if dnames != [qset.dataset]:
+            raise SystemExit(f"--query-set {qset.name} belongs to dataset {qset.dataset!r}; use --dataset {qset.dataset}")
     rc = 0
     for sname in snames:
         scfg = systems[sname]
         for dname in dnames:
             dcfg = datasets[dname]
-            rid = report.run_id_for(sname, dname, "primary", smoke=bool(args.smoke))
+            variant = f"primary__{qset.name}" if qset else "primary"     # never overwrites the full / subset run
+            rid = report.run_id_for(sname, dname, variant, smoke=bool(args.smoke))
             out_dir = C.results_root() / rid
             if (out_dir / f"{rid}.json").exists() and not args.force:
                 print(f"[cli] skip {rid} (exists; use --force)")
@@ -89,7 +99,7 @@ def cmd_run_system(args) -> int:
             opts = SR.SystemRunOptions(
                 system=sname, dataset=dname, data_root=C.data_root(), results_root=C.results_root(),
                 device=args.device, allow_cpu=args.allow_cpu, query_limit=args.smoke or None,
-                queries=args.queries, baseline_result=baseline)
+                queries=args.queries, query_set=args.query_set, baseline_result=baseline)
             try:
                 result = SR.run_system_experiment(opts, scfg, dcfg, component_factory=_system_components)
             except Exception as e:     # keep going with the rest of the matrix, report at the end
@@ -256,6 +266,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default="cuda", help="cuda or cpu (the helper models are small; cpu works)")
     p.add_argument("--allow-cpu", action="store_true", help="skip the GPU pre-flight")
     p.add_argument("--smoke", type=int, default=0, help="limit to N queries (flagged, not a result)")
+    p.add_argument("--query-set", help="evaluate only the ids of a named set in configs/query_sets.yaml "
+                                       "(e.g. ke-6647); written to <system>__<dataset>__primary__<set>")
     p.add_argument("--queries", default="auto", choices=["auto", "full", "subsets"],
                    help="auto: full set unless >2000 queries (then the seeded subsets)")
     p.add_argument("--force", action="store_true")

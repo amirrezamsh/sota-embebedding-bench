@@ -32,6 +32,7 @@ class SystemRunOptions:
     allow_cpu: bool = False
     query_limit: int | None = None          # smoke runs only (flagged, not a result)
     queries: str = "auto"                   # auto | full | subsets
+    query_set: str | None = None            # name from configs/query_sets.yaml (overrides ``queries``)
     seed: int = 20261017
     timing_query_cap: int = 2000
     baseline_result: Path | None = None
@@ -41,6 +42,16 @@ class SystemRunOptions:
 def choose_queries(ds: Dataset, dcfg: DatasetConfig, opts: SystemRunOptions) -> tuple[list[str], str]:
     """Which query ids to evaluate, and the scope label recorded in the protocol."""
     all_ids = ds.query_ids
+    if opts.query_set:
+        from .query_sets import load_query_sets, resolve_ids
+        sets = load_query_sets()
+        if opts.query_set not in sets:
+            raise ValueError(f"unknown query set {opts.query_set!r}; available: {list(sets)}")
+        qs = sets[opts.query_set]
+        ids = resolve_ids(qs, dcfg.name, ds.qrels)
+        if opts.query_limit is not None:
+            return ids[:opts.query_limit], f"smoke-first-{opts.query_limit}-of-{qs.name}"
+        return ids, f"query-set:{qs.name}"
     if opts.query_limit is not None:
         return all_ids[:opts.query_limit], f"smoke-first-{opts.query_limit}"
     scope = opts.queries
@@ -131,7 +142,10 @@ def run_system_experiment(
 
     if scope in ("full",) or scope.startswith("smoke"):
         add(scfg.name, qids)
-    if opts.query_limit is None:
+    elif scope.startswith("query-set:"):
+        from .query_sets import load_query_sets
+        add(f"{scfg.name}@{load_query_sets()[opts.query_set].key}", qids)
+    if opts.query_limit is None and not opts.query_set:
         for sub in dcfg.subsets:
             add(f"{scfg.name}@{sub['limit']}q", sample_query_ids(ds.query_ids, sub["limit"], sub["seed"]))
     log("nDCG@10 " + ", ".join(f"{k}={v['ndcg_at_10']:.4f}" for k, v in summary.items()))
