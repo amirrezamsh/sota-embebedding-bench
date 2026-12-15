@@ -98,7 +98,8 @@ def run_system_experiment(
         stats = system.build()
     corpus_peak = T.peak_vram_bytes()
     log(f"built index: {stats.n_nodes} nodes in {t_build.seconds:.1f}s "
-        f"(chunking {stats.chunk_seconds:.1f}s, truncated {stats.truncated_nodes})")
+        f"(chunking {stats.chunk_seconds:.1f}s, truncated {stats.truncated_nodes}; code-split files "
+        f"{stats.code_split_ok}, text-fallback {stats.code_split_fallback})")
 
     # ---- queries (retrieval is timed per query, in the same pass that produces the rankings) -----------
     for q in [ds.queries[x] for x in qids[:3]]:          # warm-up, discarded

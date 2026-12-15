@@ -117,10 +117,68 @@ def prefetch_tiktoken() -> str:
     return cache or "(tiktoken default temp cache)"
 
 
+# ---- tree-sitter grammars (LlamaIndex CodeSplitter) ---------------------------------------------------------------
+# tree-sitter-language-pack >= 1.x ships only a small core; each language grammar is a compiled library DOWNLOADED on
+# first use from the package's GitHub release into a per-user cache (~/.cache/... or %LOCALAPPDATA%). In the container
+# that cache is not writable (uid without a home), so every grammar silently failed to load and the "code-aware"
+# chunker fell back to plain text for all files. We fetch the grammars once, online, into the model volume and only
+# ever *load* them at run time.
+
+def tree_sitter_cache_dir() -> Path:
+    return Path(os.environ.get("EMBBENCH_TS_CACHE") or (hf_home() / "tree_sitter_language_pack"))
+
+
+def _tslp():
+    import tree_sitter_language_pack as tslp
+
+    d = tree_sitter_cache_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    tslp.configure(cache_dir=str(d))
+    return tslp
+
+
+def require_tree_sitter(languages) -> list[str]:
+    """Point the package at our cache and check every language is present AND loads. Never downloads."""
+    langs = sorted({lang for lang in languages if lang})
+    tslp = _tslp()
+    have = set(tslp.downloaded_languages())
+    missing = [lang for lang in langs if lang not in have]
+    if missing:
+        raise RuntimeError(
+            f"tree-sitter grammar(s) {missing} are not in {tree_sitter_cache_dir()}. Fetch them once (online) with: "
+            "HF_HUB_OFFLINE=0 docker compose run --rm bench download --models none --systems all")
+    for lang in langs:
+        tslp.get_parser(lang)                  # raises if the compiled library cannot be loaded on this platform
+    return langs
+
+
+def prefetch_tree_sitter(languages) -> list[str]:
+    """Online step: download the grammars into our cache, then verify they load."""
+    langs = sorted({lang for lang in languages if lang})
+    tslp = _tslp()
+    missing = [lang for lang in langs if lang not in set(tslp.downloaded_languages())]
+    if missing:
+        tslp.download(missing)
+    return require_tree_sitter(langs)
+
+
+def code_languages() -> list[str]:
+    """Every language the code-aware chunker can be asked for: file-extension map + each dataset's default."""
+    from .config import load_datasets
+    from .systems.llamaindex_system import EXT_LANGUAGE
+
+    langs = set(EXT_LANGUAGE.values())
+    langs |= {d.code_language for d in load_datasets().values() if getattr(d, "code_language", None)}
+    return sorted(langs)
+
+
 def download_systems(scfgs) -> dict[str, dict[str, str]]:
     paths = {}
     for scfg in scfgs:
         print(f"[download] system {scfg.name}: {scfg.pinned_repos()}", flush=True)
         paths[scfg.name] = {k: str(v) for k, v in system_model_paths(scfg, offline=False).items()}
     print(f"[download] tiktoken vocabulary cached in {prefetch_tiktoken()}", flush=True)
+    if any(sc.chunker.get("kind") == "code_aware" for sc in scfgs):
+        langs = prefetch_tree_sitter(code_languages())
+        print(f"[download] tree-sitter grammars {langs} cached in {tree_sitter_cache_dir()}", flush=True)
     return paths

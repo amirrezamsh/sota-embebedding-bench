@@ -12,8 +12,8 @@ from embbench.compare import build_comparison  # noqa: E402
 from embbench.config import DatasetConfig, load_datasets, load_systems  # noqa: E402
 from embbench.datasets import Dataset, Document  # noqa: E402
 from embbench.report import report_markdown, write_outputs  # noqa: E402
-from tests.test_llamaindex_system import (PromoteReranker, StubEmbed, dcfg, make_ds,  # noqa: E402,F401
-                                          offline_tokenizer)
+from tests.test_llamaindex_system import (PromoteReranker, StubEmbed, ambient_grammars, dcfg,  # noqa: E402,F401
+                                          make_ds, offline_tokenizer)
 
 
 def opts(tmp_path, **kw):

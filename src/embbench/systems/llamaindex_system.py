@@ -126,6 +126,9 @@ class LlamaIndexSystem:
         ch = self.cfg.chunker
         sentence = SentenceSplitter(chunk_size=ch["chunk_size"], chunk_overlap=ch["chunk_overlap"])
         code_aware = ch["kind"] == "code_aware"
+        if code_aware:                                   # fail LOUDLY: a missing grammar must not become a fallback
+            from .. import hub
+            hub.require_tree_sitter({language_for(d.id, self.dcfg) for d in self.ds.docs if d.text.strip()})
         splitters: dict[str, Any] = {}
         t0 = time.perf_counter()
         nodes: list[TextNode] = []
@@ -136,12 +139,12 @@ class LlamaIndexSystem:
             pieces: list[str] | None = None
             lang = language_for(d.id, self.dcfg) if code_aware else None
             if lang and d.text.strip():
+                if lang not in splitters:           # outside the try: a broken splitter setup is an error, not a fallback
+                    splitters[lang] = CodeSplitter(
+                        language=lang, chunk_lines=ch["code_chunk_lines"],
+                        chunk_lines_overlap=ch["code_chunk_lines_overlap"],
+                        max_chars=ch["code_max_chars"])
                 try:
-                    if lang not in splitters:
-                        splitters[lang] = CodeSplitter(
-                            language=lang, chunk_lines=ch["code_chunk_lines"],
-                            chunk_lines_overlap=ch["code_chunk_lines_overlap"],
-                            max_chars=ch["code_max_chars"])
                     pieces = [p for p in splitters[lang].split_text(d.text) if p.strip()]
                     if pieces and d.title.strip():
                         pieces[0] = d.title + "\n" + pieces[0]

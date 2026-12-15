@@ -25,6 +25,14 @@ def offline_tokenizer():
     set_global_tokenizer(lambda s: s.split())
 
 
+@pytest.fixture(autouse=True)
+def ambient_grammars(monkeypatch):
+    """Unit tests use whatever grammars the machine already has; the volume-cache logic has its own tests
+    (test_hub.py) and the tests below that need the real check replace this."""
+    from embbench import hub
+    monkeypatch.setattr(hub, "require_tree_sitter", lambda languages: sorted(x for x in languages if x))
+
+
 class StubEmbed(BaseEmbedding):
     """Hashed bag-of-words stand-in for a real embedding model; records every text it embeds."""
     dim: int = 4096
@@ -191,3 +199,38 @@ def test_embedding_text_is_chunk_text_only():
     s.build()
     docs_embedded = {t for k, t in emb._seen if k == "d"}
     assert docs_embedded == {n.text for n in s.nodes}                   # nothing added, nothing missing
+
+
+def test_code_aware_checks_grammars_for_exactly_the_languages_in_the_corpus(monkeypatch):
+    from embbench import hub
+    seen = {}
+    monkeypatch.setattr(hub, "require_tree_sitter", lambda languages: seen.setdefault("langs", set(languages)))
+    system("llamaindex-code-hybrid-rerank").build_nodes()
+    assert seen["langs"] == {"python", "vhdl", "systemverilog", None}    # None = the .md manual (no grammar needed)
+    seen.clear()
+    system("llamaindex-default").build_nodes()
+    assert not seen                                                       # sentence chunker never needs grammars
+
+
+def test_missing_grammar_is_an_error_not_a_silent_text_fallback(monkeypatch):
+    from embbench import hub
+
+    def boom(languages):
+        raise RuntimeError("tree-sitter grammar(s) ['python'] are not in /models/tree_sitter_language_pack")
+    monkeypatch.setattr(hub, "require_tree_sitter", boom)
+    s = system("llamaindex-code-hybrid-rerank")
+    with pytest.raises(RuntimeError, match="not in /models/tree_sitter_language_pack"):
+        s.build_nodes()
+    assert s.stats.code_split_fallback == 0 and not s.nodes
+
+
+def test_splitter_that_cannot_be_constructed_is_an_error_but_a_parse_failure_is_a_fallback(monkeypatch):
+    import llama_index.core.node_parser as np_
+
+    def bad_ctor(*a, **k):
+        raise ValueError("Could not get parser for language python")      # what the container run printed 50 times
+    monkeypatch.setattr(np_, "CodeSplitter", bad_ctor)
+    s = system("llamaindex-code-hybrid-rerank")
+    with pytest.raises(ValueError, match="Could not get parser"):
+        s.build_nodes()
+    assert s.stats.code_split_fallback == 0                               # NOT counted as "a file that did not parse"
