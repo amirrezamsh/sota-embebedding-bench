@@ -31,6 +31,27 @@ def test_embed_model_loader_arguments(monkeypatch):
     assert seen["max_length"] == 512 and seen["embed_batch_size"] == 32 and seen["device"] == "cpu"
 
 
+def test_llamaindex_cache_dir_is_writable_location_not_home(monkeypatch, tmp_path):
+    """Container uid has no $HOME: LlamaIndex's default ~/.cache/llama_index -> PermissionError(13)."""
+    seen = {}
+
+    class Rec:
+        def __init__(self, **kw):
+            seen.update(kw)
+
+    mod = types.ModuleType("llama_index.embeddings.huggingface")
+    mod.HuggingFaceEmbedding = Rec
+    monkeypatch.setitem(sys.modules, "llama_index.embeddings.huggingface", mod)
+    monkeypatch.setenv("HF_HOME", str(tmp_path / "hf"))
+    monkeypatch.delenv("LLAMA_INDEX_CACHE_DIR", raising=False)
+    L.load_embed_model(load_systems()["llamaindex-default"], Path("/m/x"), "cpu")
+    assert Path(seen["cache_folder"]) == tmp_path / "hf" / "llama_index" and Path(seen["cache_folder"]).is_dir()
+    from llama_index.core.utils import get_cache_dir
+    assert Path(get_cache_dir()) == tmp_path / "hf" / "llama_index"          # LlamaIndex itself now agrees
+    monkeypatch.setenv("LLAMA_INDEX_CACHE_DIR", str(tmp_path / "custom"))      # an explicit setting wins
+    assert L.llama_cache_dir() == str(tmp_path / "custom")
+
+
 def test_reranker_loader_refuses_remote_code_and_checks_max_length(monkeypatch):
     seen = {}
 

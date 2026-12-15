@@ -18,6 +18,9 @@ Deliberate decisions, each guarded by a test:
 """
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -32,6 +35,55 @@ EXT_LANGUAGE = {".v": "systemverilog", ".vh": "systemverilog", ".sv": "systemver
 FULL_RANKING_MAX_DOCS = 1000      # corpora up to this size: rank every document (HDL has 119)
 TOP_K_DOCS_LARGE = 100            # larger corpora: top 100 documents (enough for Recall@100)
 DOC_ID_KEY = "docid"
+
+
+def llama_cache_dir() -> str:
+    """A writable cache dir for LlamaIndex. Its default is ``~/.cache/llama_index``, but the container runs as an
+    arbitrary uid (EMBBENCH_UID) that has no home directory, so mkdir on ``/.cache`` fails with PermissionError(13).
+    Honours an existing LLAMA_INDEX_CACHE_DIR; otherwise uses ``$HF_HOME/llama_index`` (the writable model volume)."""
+    d = os.environ.get("LLAMA_INDEX_CACHE_DIR") or str(Path(os.environ.get("HF_HOME") or tempfile.gettempdir()) / "llama_index")
+    os.environ["LLAMA_INDEX_CACHE_DIR"] = d
+    Path(d).mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _has_multilinked_files(root: Path) -> bool:
+    return any(p.is_file() and p.stat().st_nlink > 1 for p in root.rglob("*"))
+
+
+def prepare_nltk_data() -> str | None:
+    """Make LlamaIndex's bundled NLTK data readable by NLTK >= 3.10.
+
+    LlamaIndex's SentenceSplitter reads NLTK data (stopwords, punkt) that ships inside the llama-index-core wheel.
+    NLTK 3.10's path-security layer (``pathsec``) refuses any data file with more than one hard link. ``uv pip
+    install`` hard-links files from its cache, so inside our Docker image every bundled file has ``st_nlink == 2`` and
+    NLTK raises ``PermissionError: Security Violation [pathsec.open] ... refusing multiply-linked file``.
+
+    If (and only if) the data directory contains such files, copy it to ``$HF_HOME/nltk_data`` (a real copy, one
+    link per file) and point ``NLTK_DATA`` there. Returns the directory used, or None when nothing was needed.
+    Must run before LlamaIndex first touches NLTK (it reads ``NLTK_DATA`` lazily at that point).
+    """
+    import llama_index.core
+
+    llama_cache_dir()
+    src = Path(os.environ["NLTK_DATA"]) if os.environ.get("NLTK_DATA") else \
+        Path(llama_index.core.__file__).resolve().parent / "_static" / "nltk_cache"
+    if not src.is_dir() or not _has_multilinked_files(src):
+        return None
+    base = Path(os.environ.get("HF_HOME") or tempfile.gettempdir())
+    for dest in (base / "nltk_data", Path(tempfile.gettempdir()) / "embbench_nltk_data"):
+        try:
+            if not (dest.is_dir() and any(dest.iterdir()) and not _has_multilinked_files(dest)):
+                tmp = dest.with_name(dest.name + f".tmp{os.getpid()}")
+                shutil.rmtree(tmp, ignore_errors=True)
+                shutil.copytree(src, tmp, symlinks=False)           # copy2 per file: new inode, st_nlink == 1
+                shutil.rmtree(dest, ignore_errors=True)
+                tmp.rename(dest)
+            os.environ["NLTK_DATA"] = str(dest)
+            return str(dest)
+        except OSError:
+            continue                                                 # unwritable location: try the next one
+    raise RuntimeError(f"NLTK data under {src} has hard-linked files and no writable place to copy it to")
 
 
 def language_for(doc_id: str, dcfg: DatasetConfig) -> str | None:
@@ -70,6 +122,7 @@ class LlamaIndexSystem:
         from llama_index.core.node_parser import CodeSplitter, SentenceSplitter
         from llama_index.core.schema import TextNode
 
+        prepare_nltk_data()
         ch = self.cfg.chunker
         sentence = SentenceSplitter(chunk_size=ch["chunk_size"], chunk_overlap=ch["chunk_overlap"])
         code_aware = ch["kind"] == "code_aware"
@@ -210,6 +263,7 @@ def load_embed_model(cfg: SystemConfig, local_path: Path, device: str):
     e = cfg.embedding
     return HuggingFaceEmbedding(
         model_name=str(local_path), device=device, max_length=e["max_length"], normalize=True,
+        cache_folder=llama_cache_dir(),
         query_instruction=e.get("query_instruction"), text_instruction=e.get("text_instruction"),
         embed_batch_size=e["embed_batch_size"], trust_remote_code=False)
 
@@ -219,6 +273,7 @@ def load_reranker(cfg: SystemConfig, local_path: Path, device: str):
     from llama_index.core.postprocessor.sbert_rerank import DEFAULT_SENTENCE_TRANSFORMER_MAX_LENGTH
 
     r = cfg.reranker
+    llama_cache_dir()
     if r["max_length"] != DEFAULT_SENTENCE_TRANSFORMER_MAX_LENGTH:
         raise ValueError("LlamaIndex hard-codes the reranker max_length; config must match it")
     # NOTE: LlamaIndex defaults trust_remote_code=True here; we refuse remote code.

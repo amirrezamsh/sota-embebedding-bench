@@ -5,6 +5,7 @@ import argparse
 import json
 import subprocess
 import sys
+import traceback
 from pathlib import Path
 
 from . import config as C
@@ -93,6 +94,7 @@ def cmd_run_system(args) -> int:
                 result = SR.run_system_experiment(opts, scfg, dcfg, component_factory=_system_components)
             except Exception as e:     # keep going with the rest of the matrix, report at the end
                 print(f"[cli] FAILED {rid}: {e!r}", file=sys.stderr, flush=True)
+                traceback.print_exc()          # always show where: `PermissionError(13)` alone is undiagnosable
                 if args.fail_fast:
                     raise
                 rc = 1
